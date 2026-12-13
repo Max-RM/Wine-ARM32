@@ -2489,6 +2489,7 @@ struct pointer
     struct desktop *desktop;
     user_handle_t win;
     int primary;
+    unsigned int client_id;
     union hw_input input;
 };
 
@@ -2523,6 +2524,7 @@ static void queue_pointer_message( struct pointer *pointer, int repeated )
     x = LOWORD(input->hw.lparam) * (top_rect.right - top_rect.left) / 65535;
     y = HIWORD(input->hw.lparam) * (top_rect.bottom - top_rect.top) / 65535;
 
+    wparam = (wparam & ~0xffffu) | pointer->client_id;
     if (pointer->primary) wparam |= POINTER_MESSAGE_FLAG_PRIMARY << 16;
 
     for (i = 0; i < 2 && messages[input->hw.msg - WM_POINTERUPDATE][i]; i++)
@@ -2539,7 +2541,7 @@ static void queue_pointer_message( struct pointer *pointer, int repeated )
         queue_hardware_message( desktop, msg, 1 );
     }
 
-    if (!repeated && pointer->primary && (msg = alloc_hardware_message( 0xff515700, source, time, 0 )))
+    if (!repeated && pointer->primary && (msg = alloc_hardware_message( 0xff515780, source, time, 0 )))
     {
         unsigned int message = WM_MOUSEMOVE;
         if (input->hw.msg == WM_POINTERDOWN) message = WM_LBUTTONDOWN;
@@ -2571,12 +2573,23 @@ static void queue_pointer_message( struct pointer *pointer, int repeated )
 
 static struct pointer *find_pointer_from_id( struct desktop *desktop, unsigned int id )
 {
-    struct pointer *pointer;
+    static unsigned int next_id = 2;
+    struct pointer *pointer, *active;
+    unsigned int candidate;
 
     LIST_FOR_EACH_ENTRY( pointer, &desktop->pointers, struct pointer, entry )
         if (LOWORD(pointer->input.hw.wparam) == id) return pointer;
 
+    /* IDs 0 and 1 cannot be returned by GetPointerType as PT_TOUCH. */
+    do
+    {
+        candidate = next_id++;
+        if (next_id > 0xffff) next_id = 2;
+        LIST_FOR_EACH_ENTRY( active, &desktop->pointers, struct pointer, entry )
+            if (active->client_id == candidate) { candidate = 0; break; }
+    } while (!candidate);
     pointer = mem_alloc( sizeof(struct pointer) );
+    pointer->client_id = candidate;
     pointer->timeout = NULL;
     pointer->desktop = desktop;
     pointer->primary = list_empty( &desktop->pointers );
